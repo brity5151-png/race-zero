@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Race Zero"/>
+<meta name="theme-color" content="#0a0a0f"/>
+<title>Race Zero</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;background:#0a0a0f;color:#e8e8f0;font-family:'DM Sans','Segoe UI',sans-serif;overflow-x:hidden}
+  ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-track{background:#111}::-webkit-scrollbar-thumb{background:#333;border-radius:2px}
+  input,textarea,select,button{font-family:inherit}
+  input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none}
+  select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+  input[type=range]{-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:#252538;outline:none;cursor:pointer}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;border-radius:50%;background:#f59e0b;cursor:pointer}
+  .hov:active{transform:scale(0.98);transition:transform .1s}
+  @media(hover:hover){.hov:hover{transform:translateY(-2px);transition:transform .2s}}
+  .btn-transition{transition:all .2s}
+  @keyframes slideUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  @keyframes watchPulse{0%,100%{box-shadow:0 0 0 0 rgba(99,102,241,.5)}50%{box-shadow:0 0 0 10px rgba(99,102,241,0)}}
+  @keyframes foodPulse{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.5)}50%{box-shadow:0 0 0 10px rgba(74,222,128,0)}}
+  .toast{animation:slideUp .3s ease}
+  .modal-bg{animation:fadeIn .2s ease}
+  #app{min-height:100vh;position:relative}
+  .bg-gradient{position:fixed;inset:0;z-index:0;background:radial-gradient(ellipse 80% 60% at 20% 10%,rgba(99,102,241,.12) 0%,transparent 60%),radial-gradient(ellipse 60% 50% at 80% 80%,rgba(244,114,182,.08) 0%,transparent 60%);pointer-events:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="bg-gradient"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo, useCallback } = React;
+
+// ─── RACE PRESETS ─────────────────────────────────────────────
+const RACE_PRESETS = [
+  { label:"5K",             miles:3.1,  defaultWeeks:8  },
+  { label:"10K",            miles:6.2,  defaultWeeks:10 },
+  { label:"Half Marathon",  miles:13.1, defaultWeeks:14 },
+  { label:"Marathon",       miles:26.2, defaultWeeks:26 },
+  { label:"Custom",         miles:null, defaultWeeks:16 },
+];
+
+// ─── DYNAMIC PLAN GENERATOR ───────────────────────────────────
+function generatePlan(totalWeeks, raceMiles) {
+  const taperWeeks = raceMiles <= 6.2 ? 1 : raceMiles <= 13.1 ? 2 : 3;
+  const peakWeeks  = raceMiles <= 6.2 ? 2 : raceMiles <= 13.1 ? 3 : 4;
+  const buildWeeks = totalWeeks - taperWeeks - peakWeeks;
+  const baseEnd    = Math.max(2, Math.round(buildWeeks * 0.20));
+  const aeroEnd    = Math.max(baseEnd + 2, Math.round(buildWeeks * 0.55));
+  const specEnd    = buildWeeks;
+  const peakEnd    = buildWeeks + peakWeeks;
+  const maxLong    = raceMiles <= 3.1 ? 3 : raceMiles <= 6.2 ? 6 : raceMiles <= 13.1 ? 12 : 20;
+  const raceLabel  = raceMiles <= 3.1 ? "5K" : raceMiles <= 6.2 ? "10K" : raceMiles <= 13.1 ? "Half Marathon" : "Marathon";
+
+  const plan = [];
+  for (let week = 1; week <= totalWeeks; week++) {
+    const isRecovery = week % 4 === 0 && week < totalWeeks - taperWeeks;
+    const mult = isRecovery ? 0.7 : 1;
+    let phase;
+    if      (week <= baseEnd) phase = "Base Building";
+    else if (week <= aeroEnd) phase = "Aerobic Development";
+    else if (week <= specEnd) phase = "Race Specific";
+    else if (week <= peakEnd) phase = "Peak Training";
+    else                      phase = "Taper & Race";
+
+    let longRun;
+    if (phase === "Taper & Race") {
+      const ti = week - peakEnd;
+      const tf = ti === taperWeeks ? 0.25 : ti === taperWeeks - 1 ? 0.5 : 0.7;
+      longRun = week === totalWeeks ? raceMiles : Math.round(maxLong * tf * mult * 10) / 10;
+    } else {
+      const progress = (week - 1) / Math.max(1, totalWeeks - taperWeeks - 1);
+      const startLong = Math.max(1.5, raceMiles * 0.12);
+      longRun = Math.min(maxLong, Math.round((startLong + (maxLong - startLong) * progress) * mult * 10) / 10);
+    }
+
+    const easyDist  = Math.max(1.5, Math.round(longRun * 0.35 * mult * 10) / 10);
+    const tempoDist = Math.max(1.5, Math.round(longRun * 0.30 * mult * 10) / 10);
+    const midDist   = Math.max(2,   Math.round(longRun * 0.50 * mult * 10) / 10);
+    const runs = [];
+
+    if (phase === "Base Building") {
+      runs.push({ day:"Tue", type:"Easy Run",            miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Thu", type:"Easy Run",            miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Sat", type:"Long Run",            miles:longRun,   pace:"long"     });
+    } else if (phase === "Aerobic Development") {
+      runs.push({ day:"Tue", type:"Easy Run",            miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Wed", type:"Walk/Run Intervals",  miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Thu", type:"Tempo Run",           miles:tempoDist, pace:"tempo"    });
+      runs.push({ day:"Sat", type:"Long Run",            miles:longRun,   pace:"long"     });
+    } else if (phase === "Race Specific") {
+      runs.push({ day:"Tue", type:"Easy Run",            miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Wed", type:"Mid-Week Medium",     miles:midDist,   pace:"easy"     });
+      runs.push({ day:"Thu", type:"Tempo / Intervals",   miles:tempoDist, pace:"tempo"    });
+      runs.push({ day:"Fri", type:"Easy Recovery",       miles:Math.max(1.5, Math.round(easyDist*0.6*10)/10), pace:"easy" });
+      runs.push({ day:"Sun", type:"Long Run",            miles:longRun,   pace:"long"     });
+    } else if (phase === "Peak Training") {
+      runs.push({ day:"Tue", type:"Easy Run",            miles:easyDist,  pace:"easy"     });
+      runs.push({ day:"Wed", type:"Race Pace Run",       miles:midDist,   pace:"marathon" });
+      runs.push({ day:"Thu", type:"Tempo / Track",       miles:tempoDist, pace:"tempo"    });
+      runs.push({ day:"Fri", type:"Easy Recovery",       miles:Math.max(1.5, Math.round(easyDist*0.6*10)/10), pace:"easy" });
+      runs.push({ day:"Sun", type:"Long Run",            miles:longRun,   pace:"long"     });
+    } else {
+      const ti = week - peakEnd;
+      const te = Math.max(1.5, Math.round(easyDist * (1 - ti * 0.2) * 10) / 10);
+      runs.push({ day:"Tue", type:"Easy Run",            miles:te,        pace:"easy"     });
+      runs.push({ day:"Thu", type:"Race Pace Strides",   miles:Math.max(1, Math.round(te*0.7*10)/10), pace:"marathon" });
+      if (week === totalWeeks)
+        runs.push({ day:"Sun", type:`🏁 RACE DAY — ${raceLabel}!`, miles:raceMiles, pace:"race" });
+      else
+        runs.push({ day:"Sat", type:"Short Long Run",    miles:longRun,   pace:"long"     });
+    }
+    plan.push({ week, phase, isRecovery, runs });
+  }
+  return plan;
+}
+
+// ─── CONSTANTS ────────────────────────────────────────────────
+const PACE_GUIDE = {
+  easy:     { label:"Easy",      color:"#4ade80", desc:"Conversational pace" },
+  long:     { label:"Long",      color:"#60a5fa", desc:"1–2 min/mi slower than goal" },
+  tempo:    { label:"Tempo",     color:"#fb923c", desc:"Comfortably hard effort" },
+  marathon: { label:"Race Pace", color:"#f472b6", desc:"Your goal race pace" },
+  race:     { label:"Race Day!", color:"#facc15", desc:"You've got this!" },
+};
+const FOOD_CATS   = ["Carbs","Protein","Fats","Vegetables","Fruits","Dairy","Hydration","Supplements","Other"];
+const FOOD_COLORS = { Carbs:"#f59e0b",Protein:"#f87171",Fats:"#a78bfa",Vegetables:"#4ade80",Fruits:"#fb923c",Dairy:"#60a5fa",Hydration:"#22d3ee",Supplements:"#f472b6",Other:"#94a3b8" };
+const MEAL_TIMES  = ["Pre-run (2-3h before)","Pre-run (30-60min before)","During run","Post-run (within 1h)","Breakfast","Lunch","Dinner","Snack"];
+const PHASE_COLORS = { "Base Building":"#4ade80","Aerobic Development":"#60a5fa","Race Specific":"#f472b6","Peak Training":"#fb923c","Taper & Race":"#facc15" };
+
+// ─── UTILS ────────────────────────────────────────────────────
+const fmt    = s => { if(!s) return"--"; return`${Math.floor(s/60)}:${(s%60).toString().padStart(2,"0")}`; };
+const parseP = str => { if(!str) return null; const p=str.split(":"); if(p.length!==2) return null; const m=parseInt(p[0]),s=parseInt(p[1]); return(isNaN(m)||isNaN(s))?null:m*60+s; };
+const calcP  = (t,d) => { const dist=parseFloat(d); if(!dist||dist<=0) return null; const p=t.split(":").map(Number); let sec=p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:0; return(!sec||isNaN(sec))?null:Math.round(sec/dist); };
+const pStat  = (a,tgt,type) => { if(!a||!tgt) return null; const d=a-tgt; if(Math.abs(d)<15) return"on-pace"; if(type==="easy"||type==="long") return d>0?"on-pace":"fast"; return d<0?"fast":"slow"; };
+const pColor = s => s==="on-pace"?"#4ade80":s==="fast"?"#60a5fa":"#f87171";
+const today  = () => new Date().toISOString().split("T")[0];
+const ls     = { get:(k,fb)=>{ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):fb; }catch{ return fb; }}, set:(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch{} } };
+
+// ─── SHARED INPUT STYLE ───────────────────────────────────────
+const inp = (active,ex={}) => ({ display:"block",width:"100%",background:"#1a1a2e",border:`1px solid ${active?"#6366f1":"#252538"}`,borderRadius:10,padding:"10px 12px",color:"#e8e8f0",fontSize:14,marginTop:5,outline:"none",...ex });
+
+// ─── SETTINGS MODAL ───────────────────────────────────────────
+function SettingsModal({ settings, onSave, onClose }) {
+  const [local, setLocal] = useState({ ...settings });
+  const [confirm, setConfirm] = useState(false);
+  const valid = local.raceMiles > 0 && local.totalWeeks >= 4 && local.totalWeeks <= 52;
+
+  const previewPlan = useMemo(() => valid ? generatePlan(local.totalWeeks, local.raceMiles) : null, [local.totalWeeks, local.raceMiles, valid]);
+
+  return (
+    <div className="modal-bg" style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.88)",zIndex:600,display:"flex",alignItems:"center",justifyContent:"center",padding:16,overflowY:"auto" }}
+      onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div style={{ background:"#12121e",border:"1px solid #252538",borderRadius:24,padding:"28px 24px",width:"100%",maxWidth:480,boxShadow:"0 40px 100px rgba(0,0,0,.9)",my:16 }}>
+
+        <div style={{ display:"flex",alignItems:"center",gap:14,marginBottom:24 }}>
+          <div style={{ width:46,height:46,borderRadius:13,background:"linear-gradient(135deg,#f59e0b,#fb923c)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0 }}>⚙️</div>
+          <div style={{ flex:1 }}><div style={{ fontWeight:700,fontSize:18 }}>Plan Settings</div><div style={{ fontSize:12,color:"#555",marginTop:1 }}>Set your race goal & timeline</div></div>
+          <button onClick={onClose} style={{ background:"none",border:"none",color:"#555",fontSize:22,cursor:"pointer",lineHeight:1 }}>×</button>
+        </div>
+
+        {/* Presets */}
+        <div style={{ marginBottom:20 }}>
+          <div style={{ fontSize:11,color:"#777",letterSpacing:1.2,textTransform:"uppercase",marginBottom:8 }}>Quick Presets</div>
+          <div style={{ display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:6 }}>
+            {RACE_PRESETS.map(p=>{
+              const active = p.label==="Custom"
+                ? !RACE_PRESETS.slice(0,4).some(x=>Math.abs(x.miles-local.raceMiles)<0.05)
+                : Math.abs((p.miles||0)-local.raceMiles)<0.05;
+              return(
+                <button key={p.label} onClick={()=>setLocal(prev=>({...prev,raceMiles:p.miles||prev.raceMiles,totalWeeks:p.defaultWeeks,raceLabel:p.label!=="Custom"?p.label:prev.raceLabel}))}
+                  style={{ padding:"9px 4px",border:`1px solid ${active?"#f59e0b":"#252538"}`,borderRadius:9,background:active?"rgba(245,158,11,.15)":"transparent",color:active?"#f59e0b":"#555",fontSize:11,fontWeight:active?700:400,cursor:"pointer",textAlign:"center",transition:"all .2s" }}>
+                  {p.label}{p.miles&&<div style={{ fontSize:10,color:active?"#f59e0b80":"#444",marginTop:1 }}>{p.miles}mi</div>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Distance & label */}
+        <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:18 }}>
+          <div>
+            <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Distance (miles)</div>
+            <input type="number" step="0.1" min="0.5" max="200" value={local.raceMiles}
+              onChange={e=>setLocal(p=>({...p,raceMiles:parseFloat(e.target.value)||0}))}
+              style={{ ...inp(local.raceMiles>0),border:`1px solid ${local.raceMiles>0?"#f59e0b":"#252538"}` }}/>
+          </div>
+          <div>
+            <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Race Name</div>
+            <input value={local.raceLabel} onChange={e=>setLocal(p=>({...p,raceLabel:e.target.value}))}
+              placeholder="e.g. Chicago Marathon" style={inp(false)}/>
+          </div>
+        </div>
+
+        {/* Weeks slider */}
+        <div style={{ marginBottom:18 }}>
+          <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase",marginBottom:8 }}>
+            Training Weeks: <span style={{ color:"#f59e0b",fontFamily:"'Space Mono',monospace",fontSize:13 }}>{local.totalWeeks}</span>
+          </div>
+          <input type="range" min="4" max="52" value={local.totalWeeks}
+            onChange={e=>setLocal(p=>({...p,totalWeeks:parseInt(e.target.value)}))}
+            style={{ width:"100%",accentColor:"#f59e0b" }}/>
+          <div style={{ display:"flex",justifyContent:"space-between",fontSize:11,color:"#444",marginTop:4 }}><span>4w</span><span>52w</span></div>
+          <div style={{ display:"flex",gap:7,marginTop:10,flexWrap:"wrap" }}>
+            {[8,10,12,14,16,18,20,24,26].map(w=>(
+              <button key={w} onClick={()=>setLocal(p=>({...p,totalWeeks:w}))}
+                style={{ padding:"5px 10px",border:`1px solid ${local.totalWeeks===w?"#f59e0b":"#252538"}`,borderRadius:7,background:local.totalWeeks===w?"rgba(245,158,11,.15)":"transparent",color:local.totalWeeks===w?"#f59e0b":"#555",fontSize:12,cursor:"pointer",transition:"all .2s" }}>
+                {w}w
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Preview */}
+        {previewPlan&&(
+          <div style={{ background:"rgba(245,158,11,.07)",border:"1px solid rgba(245,158,11,.18)",borderRadius:11,padding:"12px 14px",marginBottom:16,fontSize:13,color:"#888",lineHeight:1.8 }}>
+            <div style={{ fontSize:12,color:"#f59e0b",fontWeight:700,marginBottom:6 }}>📋 Plan Preview</div>
+            <div><span style={{ color:"#e8e8f0" }}>{local.totalWeeks} weeks</span> · <span style={{ color:"#e8e8f0" }}>{local.raceMiles} mi</span> race · <span style={{ color:"#e8e8f0" }}>{previewPlan.flatMap(w=>w.runs).reduce((s,r)=>s+r.miles,0).toFixed(0)} mi</span> total</div>
+            <div style={{ display:"flex",gap:5,flexWrap:"wrap",marginTop:5 }}>
+              {[...new Set(previewPlan.map(w=>w.phase))].map(ph=>{
+                const cnt=previewPlan.filter(w=>w.phase===ph).length;
+                return <span key={ph} style={{ fontSize:11,background:"rgba(255,255,255,.05)",padding:"2px 7px",borderRadius:4,color:"#a5b4fc" }}>{ph} ({cnt}w)</span>;
+              })}
+            </div>
+          </div>
+        )}
+
+        <div style={{ background:"rgba(248,113,113,.06)",border:"1px solid rgba(248,113,113,.18)",borderRadius:11,padding:"11px 13px",marginBottom:16,fontSize:13,color:"#f87171",lineHeight:1.5 }}>
+          ⚠️ Changing your plan resets run logs. Food logs & goal time are preserved.
+        </div>
+
+        {!confirm ? (
+          <div style={{ display:"flex",gap:10 }}>
+            <button onClick={onClose} style={{ flex:1,padding:"12px",border:"1px solid #252538",borderRadius:12,background:"transparent",color:"#888",fontSize:14,cursor:"pointer" }}>Cancel</button>
+            <button onClick={()=>setConfirm(true)} disabled={!valid}
+              style={{ flex:2,padding:"12px",border:"none",borderRadius:12,background:valid?"linear-gradient(135deg,#f59e0b,#fb923c)":"#1a1a2e",color:valid?"#fff":"#444",fontSize:14,fontWeight:700,cursor:valid?"pointer":"default" }}>
+              Apply New Plan →
+            </button>
+          </div>
+        ) : (
+          <div>
+            <div style={{ textAlign:"center",padding:"12px",background:"rgba(248,113,113,.08)",border:"1px solid rgba(248,113,113,.25)",borderRadius:11,marginBottom:12,fontSize:14,color:"#f87171",fontWeight:600 }}>
+              Are you sure? Run logs will be cleared.
+            </div>
+            <div style={{ display:"flex",gap:10 }}>
+              <button onClick={()=>setConfirm(false)} style={{ flex:1,padding:"12px",border:"1px solid #252538",borderRadius:12,background:"transparent",color:"#888",fontSize:14,cursor:"pointer" }}>← Back</button>
+              <button onClick={()=>onSave(local)} style={{ flex:2,padding:"12px",border:"none",borderRadius:12,background:"linear-gradient(135deg,#f87171,#ef4444)",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer" }}>Yes, Reset & Apply</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────
+function App() {
+  const [settings,     setSettings]     = useState(() => ls.get("race_settings",{ totalWeeks:26,raceMiles:26.2,raceLabel:"Marathon" }));
+  const [logs,         setLogs]         = useState(() => ls.get("marathon_logs",{}));
+  const [foodLogs,     setFoodLogs]     = useState(() => ls.get("food_logs",{}));
+  const [goalTime,     setGoalTime]     = useState(() => localStorage.getItem("marathon_goal")||"4:30:00");
+  const [view,         setView]         = useState("dashboard");
+  const [selWeek,      setSelWeek]      = useState(1);
+  const [logModal,     setLogModal]     = useState(null);
+  const [logForm,      setLogForm]      = useState({ miles:"",totalTime:"",pace:"",notes:"",nikeExport:false });
+  const [quickOpen,    setQuickOpen]    = useState(false);
+  const [quickForm,    setQuickForm]    = useState({ miles:"",totalTime:"",heartRate:"",calories:"",notes:"" });
+  const [quickStep,    setQuickStep]    = useState(1);
+  const [quickMatch,   setQuickMatch]   = useState(null);
+  const [foodOpen,     setFoodOpen]     = useState(false);
+  const [foodDate,     setFoodDate]     = useState(today());
+  const [foodForm,     setFoodForm]     = useState({ name:"",calories:"",carbs:"",protein:"",fats:"",category:"Carbs",mealTime:"Breakfast",notes:"" });
+  const [corrView,     setCorrView]     = useState("overview");
+  const [toast,        setToast]        = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const plan       = useMemo(() => generatePlan(settings.totalWeeks, settings.raceMiles), [settings]);
+  const TOTAL_WKS  = settings.totalWeeks;
+
+  useEffect(() => ls.set("race_settings",settings),  [settings]);
+  useEffect(() => ls.set("marathon_logs",logs),       [logs]);
+  useEffect(() => ls.set("food_logs",foodLogs),       [foodLogs]);
+  useEffect(() => { try{localStorage.setItem("marathon_goal",goalTime);}catch{} }, [goalTime]);
+
+  const goalSecs = useMemo(() => { const p=goalTime.split(":"); return p.length===3?+p[0]*3600+ +p[1]*60+ +p[2]:4.5*3600; }, [goalTime]);
+  const goalPPM  = Math.round(goalSecs / settings.raceMiles);
+  const tPaces   = useMemo(() => ({ easy:goalPPM+90,long:goalPPM+75,tempo:goalPPM-30,marathon:goalPPM,race:goalPPM }), [goalPPM]);
+
+  const totalRuns     = plan.flatMap(w=>w.runs).length;
+  const completedRuns = Object.values(logs).flatMap(w=>Object.values(w||{})).filter(r=>r?.completed).length;
+  const totalMiLogged = Object.values(logs).flatMap(w=>Object.values(w||{}).map(r=>r?.completed?parseFloat(r.miles||0):0)).reduce((a,b)=>a+b,0);
+  const currentWeek   = useMemo(() => { for(let i=0;i<plan.length;i++) if(!plan[i].runs.every((_,ri)=>logs[i]?.[ri]?.completed)) return i+1; return TOTAL_WKS; }, [plan,logs,TOTAL_WKS]);
+
+  const showToast = (msg,type="success") => { setToast({msg,type}); setTimeout(()=>setToast(null),3000); };
+
+  function applySettings(s) { setSettings(s); setLogs({}); setSelWeek(1); setSettingsOpen(false); showToast("✅ Plan updated!"); }
+
+  // Run log
+  function openLog(wIdx,rIdx) {
+    const ex=logs[wIdx]?.[rIdx]||{};
+    setLogForm({ miles:ex.miles||plan[wIdx].runs[rIdx].miles.toString(),totalTime:ex.totalTime||"",pace:ex.pace||"",notes:ex.notes||"",nikeExport:false });
+    setLogModal({wIdx,rIdx});
+  }
+  function handleTimeChg(v)  { const ps=calcP(v,logForm.miles);      setLogForm(p=>({...p,totalTime:v,...(ps?{pace:fmt(ps)}:{})})); }
+  function handleMilesChg(v) { const ps=calcP(logForm.totalTime,v);  setLogForm(p=>({...p,miles:v,...(ps?{pace:fmt(ps)}:{})})); }
+  function saveLog() {
+    const {wIdx,rIdx}=logModal; const run=plan[wIdx].runs[rIdx];
+    setLogs(prev=>({...prev,[wIdx]:{...(prev[wIdx]||{}),[rIdx]:{completed:true,miles:logForm.miles,totalTime:logForm.totalTime,pace:logForm.pace,notes:logForm.notes,date:new Date().toLocaleDateString(),dateISO:today()}}}));
+    if(logForm.nikeExport){const b=new Blob([`Nike Run Club Manual Entry\nActivity: ${run.type}\nDistance: ${logForm.miles} mi\nTime: ${logForm.totalTime}\nPace: ${logForm.pace} /mi`],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`NRC_Wk${plan[wIdx].week}.txt`;a.click();}
+    setLogModal(null); showToast("Run logged! 🎉");
+  }
+
+  // Quick log
+  function openQuick() { setQuickForm({miles:"",totalTime:"",heartRate:"",calories:"",notes:""}); setQuickStep(1); setQuickMatch(null); setQuickOpen(true); }
+  function findMatch(miles) {
+    const d=parseFloat(miles); if(!d) return null;
+    let best=null,bDiff=Infinity;
+    for(let wo=0;wo<=2;wo++){const wi=currentWeek-1+wo; if(wi>=TOTAL_WKS) continue; plan[wi].runs.forEach((run,ri)=>{ if(logs[wi]?.[ri]?.completed) return; const diff=Math.abs(run.miles-d); if(diff<bDiff){bDiff=diff;best={weekIdx:wi,runIdx:ri};} });}
+    return best&&bDiff<=3?best:null;
+  }
+  function quickNext() { if(quickStep===1){setQuickMatch(findMatch(quickForm.miles));setQuickStep(2);}else if(quickStep===2)setQuickStep(3); }
+  function saveQuick() {
+    if(!quickMatch) return;
+    const {weekIdx,runIdx}=quickMatch; const ps=calcP(quickForm.totalTime,quickForm.miles);
+    setLogs(prev=>({...prev,[weekIdx]:{...(prev[weekIdx]||{}),[runIdx]:{completed:true,miles:quickForm.miles,totalTime:quickForm.totalTime,pace:ps?fmt(ps):"",heartRate:quickForm.heartRate,calories:quickForm.calories,notes:quickForm.notes||"Logged via Apple Watch",date:new Date().toLocaleDateString(),dateISO:today(),fromWatch:true}}}));
+    setQuickOpen(false); showToast("⌚ Watch run logged! 🎉");
+  }
+
+  // Food
+  const dayEntries = foodLogs[foodDate]||[];
+  const dayTotals  = dayEntries.reduce((a,e)=>({cal:a.cal+e.calories,carbs:a.carbs+e.carbs,protein:a.protein+e.protein,fats:a.fats+e.fats}),{cal:0,carbs:0,protein:0,fats:0});
+  function saveFood() {
+    if(!foodForm.name||!foodForm.calories) return;
+    const entry={id:Date.now(),name:foodForm.name,calories:parseInt(foodForm.calories)||0,carbs:parseInt(foodForm.carbs)||0,protein:parseInt(foodForm.protein)||0,fats:parseInt(foodForm.fats)||0,category:foodForm.category,mealTime:foodForm.mealTime,notes:foodForm.notes,date:foodDate};
+    setFoodLogs(prev=>({...prev,[foodDate]:[...(prev[foodDate]||[]),entry]}));
+    setFoodForm({name:"",calories:"",carbs:"",protein:"",fats:"",category:"Carbs",mealTime:"Breakfast",notes:""});
+    showToast("🍎 Food logged!");
+  }
+  function deleteFood(date,id) { setFoodLogs(prev=>({...prev,[date]:(prev[date]||[]).filter(e=>e.id!==id)})); }
+
+  // Correlation
+  const corrData = useMemo(() => {
+    const pts=[];
+    Object.entries(logs).forEach(([wi,wl])=>{ Object.entries(wl||{}).forEach(([ri,rl])=>{
+      if(!rl?.completed||!rl.pace||!rl.dateISO) return;
+      const ps=parseP(rl.pace); if(!ps) return;
+      const run=plan[+wi]?.runs[+ri]; if(!run) return;
+      const tgt=tPaces[run.pace]; const pvt=tgt-ps;
+      const d=new Date(rl.dateISO); const db=new Date(d); db.setDate(db.getDate()-1);
+      const dbStr=db.toISOString().split("T")[0];
+      const allFood=[...(foodLogs[rl.dateISO]||[]),...(foodLogs[dbStr]||[])];
+      const catCals={}; allFood.forEach(e=>{ catCals[e.category]=(catCals[e.category]||0)+e.calories; });
+      pts.push({ps,pvt,catCals,foods:allFood.map(e=>e.name),runType:run.type,paceType:run.pace,week:+wi+1,date:rl.dateISO,pacePretty:rl.pace});
+    });});
+    const catCorr={};
+    FOOD_CATS.forEach(cat=>{
+      const w=pts.filter(r=>r.catCals[cat]>0),wo=pts.filter(r=>!r.catCals[cat]);
+      if(!w.length) return;
+      const avgW=w.reduce((s,r)=>s+r.pvt,0)/w.length;
+      catCorr[cat]={avgWith:Math.round(avgW),count:w.length};
+    });
+    const fmap={}; pts.forEach(r=>{ [...new Set(r.foods)].forEach(f=>{ if(!fmap[f])fmap[f]={t:0,c:0}; fmap[f].t+=r.pvt; fmap[f].c++; }); });
+    const foodCorr=Object.entries(fmap).map(([n,v])=>({name:n,avg:Math.round(v.t/v.c),count:v.c})).sort((a,b)=>b.avg-a.avg);
+    return{pts,catCorr,foodCorr};
+  },[logs,foodLogs,plan,tPaces]);
+
+  const weekData = plan[selWeek-1];
+  const weekLogs = logs[selWeek-1]||{};
+  const qPS      = calcP(quickForm.totalTime,quickForm.miles);
+  const qPStr    = qPS?fmt(qPS):null;
+  const qRun     = quickMatch?plan[quickMatch.weekIdx].runs[quickMatch.runIdx]:null;
+  const qStat    = qPS&&qRun?pStat(qPS,tPaces[qRun.pace],qRun.pace):null;
+
+  // ── RENDER ────────────────────────────────────────────────────
+  return (
+    <div style={{ minHeight:"100vh",position:"relative",zIndex:1 }}>
+
+      {/* Toast */}
+      {toast&&<div className="toast" style={{ position:"fixed",bottom:24,left:"50%",transform:"translateX(-50%)",background:toast.type==="success"?"#22c55e":"#ef4444",color:"#fff",padding:"11px 22px",borderRadius:14,fontWeight:700,zIndex:1000,fontSize:14,boxShadow:"0 8px 32px rgba(0,0,0,.5)",whiteSpace:"nowrap" }}>{toast.msg}</div>}
+
+      {/* Settings modal */}
+      {settingsOpen&&<SettingsModal settings={settings} onSave={applySettings} onClose={()=>setSettingsOpen(false)}/>}
+
+      {/* ── FOOD MODAL ── */}
+      {foodOpen&&(
+        <div className="modal-bg" style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.82)",zIndex:500,display:"flex",alignItems:"flex-end",justifyContent:"center",padding:0 }}
+          onClick={e=>e.target===e.currentTarget&&setFoodOpen(false)}>
+          <div style={{ background:"#12121e",border:"1px solid #252538",borderRadius:"20px 20px 0 0",padding:"24px 20px",width:"100%",maxWidth:520,boxShadow:"0 -20px 60px rgba(0,0,0,.8)",maxHeight:"92vh",overflowY:"auto" }}>
+            <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:20 }}>
+              <div style={{ width:44,height:44,borderRadius:12,background:"linear-gradient(135deg,#16a34a,#4ade80)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,animation:"foodPulse 2s infinite",flexShrink:0 }}>🍎</div>
+              <div style={{ flex:1 }}><div style={{ fontWeight:700,fontSize:17 }}>Food Log</div><div style={{ fontSize:12,color:"#555" }}>Track nutrition to find your fuel formula</div></div>
+              <button onClick={()=>setFoodOpen(false)} style={{ background:"none",border:"none",color:"#555",fontSize:22,cursor:"pointer" }}>×</button>
+            </div>
+            <div style={{ display:"flex",alignItems:"center",gap:10,marginBottom:16 }}>
+              <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase",whiteSpace:"nowrap" }}>Date</div>
+              <input type="date" value={foodDate} onChange={e=>setFoodDate(e.target.value)} style={{ ...inp(true),marginTop:0,flex:1,colorScheme:"dark" }}/>
+            </div>
+            <div style={{ background:"rgba(255,255,255,.02)",border:"1px solid #252538",borderRadius:14,padding:"16px",marginBottom:16 }}>
+              <div style={{ fontSize:13,fontWeight:700,marginBottom:12,color:"#a5b4fc" }}>+ Add Food Item</div>
+              <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:10 }}>
+                <div style={{ gridColumn:"1/-1" }}>
+                  <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Food Name *</div>
+                  <input value={foodForm.name} onChange={e=>setFoodForm(p=>({...p,name:e.target.value}))} placeholder="e.g. Banana, Oatmeal..." style={inp(!!foodForm.name)}/>
+                </div>
+                <div>
+                  <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Calories *</div>
+                  <input type="number" value={foodForm.calories} onChange={e=>setFoodForm(p=>({...p,calories:e.target.value}))} placeholder="250" style={inp(!!foodForm.calories)}/>
+                </div>
+                <div>
+                  <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Category</div>
+                  <select value={foodForm.category} onChange={e=>setFoodForm(p=>({...p,category:e.target.value}))} style={{ ...inp(false),background:"#1a1a2e",cursor:"pointer",paddingRight:32 }}>
+                    {FOOD_CATS.map(c=><option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Meal Time</div>
+                  <select value={foodForm.mealTime} onChange={e=>setFoodForm(p=>({...p,mealTime:e.target.value}))} style={{ ...inp(false),background:"#1a1a2e",cursor:"pointer",paddingRight:32 }}>
+                    {MEAL_TIMES.map(m=><option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+                <div><div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Carbs (g)</div><input type="number" value={foodForm.carbs} onChange={e=>setFoodForm(p=>({...p,carbs:e.target.value}))} placeholder="0" style={inp(false)}/></div>
+                <div><div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Protein (g)</div><input type="number" value={foodForm.protein} onChange={e=>setFoodForm(p=>({...p,protein:e.target.value}))} placeholder="0" style={inp(false)}/></div>
+              </div>
+              <button onClick={saveFood} disabled={!foodForm.name||!foodForm.calories}
+                style={{ width:"100%",marginTop:14,padding:"12px",border:"none",borderRadius:11,background:foodForm.name&&foodForm.calories?"linear-gradient(135deg,#16a34a,#4ade80)":"#1a1a2e",color:foodForm.name&&foodForm.calories?"#fff":"#444",fontSize:14,fontWeight:700,cursor:foodForm.name&&foodForm.calories?"pointer":"default" }}>
+                Add ✓
+              </button>
+            </div>
+            {dayEntries.length>0&&(
+              <>
+                <div style={{ display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8,marginBottom:14 }}>
+                  {[{l:"Cal",v:dayTotals.cal,c:"#f59e0b"},{l:"Carbs",v:dayTotals.carbs,c:"#fb923c"},{l:"Protein",v:dayTotals.protein,c:"#f87171"},{l:"Fats",v:dayTotals.fats,c:"#a78bfa"}].map(s=>(
+                    <div key={s.l} style={{ background:"rgba(255,255,255,.03)",borderRadius:10,padding:"10px 6px",textAlign:"center" }}>
+                      <div style={{ fontSize:11,color:"#555",marginBottom:3 }}>{s.l}</div>
+                      <div style={{ fontFamily:"'Space Mono',monospace",fontSize:15,fontWeight:700,color:s.c }}>{s.v}</div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display:"flex",flexDirection:"column",gap:7,maxHeight:220,overflowY:"auto" }}>
+                  {dayEntries.map(e=>(
+                    <div key={e.id} style={{ background:"rgba(255,255,255,.02)",border:"1px solid #1e1e30",borderRadius:9,padding:"9px 12px",display:"flex",alignItems:"center",gap:10 }}>
+                      <div style={{ width:7,height:7,borderRadius:"50%",background:FOOD_COLORS[e.category]||"#94a3b8",flexShrink:0 }}/>
+                      <div style={{ flex:1 }}><div style={{ fontSize:13,fontWeight:500 }}>{e.name}</div><div style={{ fontSize:11,color:"#555",marginTop:1 }}>{e.mealTime}</div></div>
+                      <div style={{ fontFamily:"'Space Mono',monospace",fontSize:13,color:"#f59e0b",flexShrink:0 }}>{e.calories}</div>
+                      <button onClick={()=>deleteFood(foodDate,e.id)} style={{ background:"none",border:"none",color:"#444",fontSize:16,cursor:"pointer",padding:"0 2px" }}>×</button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── QUICK LOG MODAL ── */}
+      {quickOpen&&(
+        <div className="modal-bg" style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.82)",zIndex:500,display:"flex",alignItems:"flex-end",justifyContent:"center" }}
+          onClick={e=>e.target===e.currentTarget&&setQuickOpen(false)}>
+          <div style={{ background:"#12121e",border:"1px solid #252538",borderRadius:"20px 20px 0 0",padding:"24px 20px",width:"100%",maxWidth:520,boxShadow:"0 -20px 60px rgba(0,0,0,.8)",maxHeight:"92vh",overflowY:"auto" }}>
+            <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:24 }}>
+              <div style={{ width:44,height:44,borderRadius:12,background:"linear-gradient(135deg,#6366f1,#8b5cf6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,animation:"watchPulse 2s infinite",flexShrink:0 }}>⌚</div>
+              <div style={{ flex:1 }}><div style={{ fontWeight:700,fontSize:17 }}>Apple Watch Quick Log</div><div style={{ fontSize:12,color:"#555" }}>3 steps · 30 seconds</div></div>
+              <button onClick={()=>setQuickOpen(false)} style={{ background:"none",border:"none",color:"#555",fontSize:22,cursor:"pointer" }}>×</button>
+            </div>
+            {/* Steps */}
+            <div style={{ display:"flex",alignItems:"center",marginBottom:22 }}>
+              {["Stats","Match","Confirm"].map((label,i)=>(
+                <div key={i} style={{ display:"flex",alignItems:"center",flex:i<2?1:"none" }}>
+                  <div style={{ display:"flex",alignItems:"center",gap:6 }}>
+                    <div style={{ width:24,height:24,borderRadius:"50%",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,background:quickStep>i+1?"#4ade80":quickStep===i+1?"#6366f1":"#1e1e30",color:quickStep>=i+1?"#fff":"#444",transition:"all .3s" }}>{quickStep>i+1?"✓":i+1}</div>
+                    <span style={{ fontSize:11,color:quickStep===i+1?"#a5b4fc":"#444",whiteSpace:"nowrap" }}>{label}</span>
+                  </div>
+                  {i<2&&<div style={{ flex:1,height:1,background:quickStep>i+1?"#4ade80":"#1e1e30",margin:"0 8px" }}/>}
+                </div>
+              ))}
+            </div>
+
+            {quickStep===1&&(
+              <div>
+                <div style={{ background:"rgba(99,102,241,.08)",border:"1px solid rgba(99,102,241,.2)",borderRadius:11,padding:"11px 13px",marginBottom:16,fontSize:13,color:"#888",lineHeight:1.6 }}>
+                  <strong style={{ color:"#a5b4fc" }}>📱 From your Apple Watch:</strong> Raise wrist → scroll workout → note Distance, Time, Heart Rate & Calories
+                </div>
+                <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:12 }}>
+                  {[{k:"miles",l:"Distance (mi)*",ph:"5.2"},{k:"totalTime",l:"Total Time*",ph:"52:30"},{k:"heartRate",l:"Heart Rate",ph:"148",sfx:"bpm"},{k:"calories",l:"Calories",ph:"520",sfx:"cal"}].map(f=>(
+                    <div key={f.k}>
+                      <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>{f.l}</div>
+                      <div style={{ position:"relative" }}>
+                        <input value={quickForm[f.k]} onChange={e=>setQuickForm(p=>({...p,[f.k]:e.target.value}))} placeholder={f.ph} style={{ ...inp(!!quickForm[f.k]),paddingRight:f.sfx?36:12 }}/>
+                        {f.sfx&&<span style={{ position:"absolute",right:10,top:"50%",transform:"translateY(-25%)",fontSize:11,color:"#555" }}>{f.sfx}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {qPStr&&<div style={{ marginTop:12,background:"rgba(99,102,241,.1)",border:"1px solid rgba(99,102,241,.3)",borderRadius:11,padding:"10px 14px",display:"flex",alignItems:"center",gap:10 }}><span style={{ fontSize:13,color:"#888" }}>Pace:</span><span style={{ fontFamily:"'Space Mono',monospace",fontSize:19,fontWeight:700,color:"#a5b4fc" }}>{qPStr}<span style={{ fontSize:12,color:"#555" }}>/mi</span></span></div>}
+                <div style={{ marginTop:12 }}>
+                  <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Notes</div>
+                  <input value={quickForm.notes} onChange={e=>setQuickForm(p=>({...p,notes:e.target.value}))} placeholder="How did it feel?" style={inp(false)}/>
+                </div>
+                <button onClick={quickNext} disabled={!quickForm.miles||!quickForm.totalTime}
+                  style={{ width:"100%",marginTop:18,padding:"13px",border:"none",borderRadius:12,background:quickForm.miles&&quickForm.totalTime?"linear-gradient(135deg,#6366f1,#8b5cf6)":"#1a1a2e",color:quickForm.miles&&quickForm.totalTime?"#fff":"#444",fontSize:15,fontWeight:700,cursor:quickForm.miles&&quickForm.totalTime?"pointer":"default" }}>
+                  Next →
+                </button>
+              </div>
+            )}
+
+            {quickStep===2&&(
+              <div>
+                <div style={{ display:"flex",gap:10,marginBottom:14 }}>
+                  {[{l:"Distance",v:`${quickForm.miles}mi`,c:"#60a5fa"},{l:"Time",v:quickForm.totalTime,c:"#4ade80"},{l:"Pace",v:qPStr?`${qPStr}/mi`:"—",c:"#a5b4fc"}].map(s=>(
+                    <div key={s.l} style={{ background:"#1a1a2e",borderRadius:9,padding:"9px 12px",flex:1 }}><div style={{ fontSize:11,color:"#555",marginBottom:2 }}>{s.l}</div><div style={{ fontFamily:"'Space Mono',monospace",fontSize:13,fontWeight:700,color:s.c }}>{s.v}</div></div>
+                  ))}
+                </div>
+                {quickMatch?(
+                  <div style={{ background:"rgba(74,222,128,.07)",border:"1px solid rgba(74,222,128,.25)",borderRadius:12,padding:"13px 15px",marginBottom:12 }}>
+                    <div style={{ fontSize:11,color:"#4ade80",letterSpacing:1,textTransform:"uppercase",marginBottom:4 }}>✓ Best Match</div>
+                    <div style={{ fontWeight:700,fontSize:15 }}>Week {plan[quickMatch.weekIdx].week} — {qRun.type}</div>
+                    <div style={{ fontSize:13,color:"#666",marginTop:3 }}>Planned: {qRun.miles} mi · {fmt(tPaces[qRun.pace])}/mi target</div>
+                    {qStat&&<div style={{ marginTop:6,fontSize:13,color:pColor(qStat),fontWeight:600 }}>{qStat==="on-pace"?"✓ On target!":qStat==="fast"?"⚡ Faster than target!":"⚠ Keep building!"}</div>}
+                  </div>
+                ):(
+                  <div style={{ background:"rgba(251,146,60,.07)",border:"1px solid rgba(251,146,60,.2)",borderRadius:12,padding:"12px 14px",marginBottom:12,fontSize:13,color:"#fb923c" }}>⚠ Select your run below</div>
+                )}
+                <div style={{ fontSize:11,color:"#555",letterSpacing:1,textTransform:"uppercase",marginBottom:7 }}>Week {currentWeek} runs</div>
+                <div style={{ display:"flex",flexDirection:"column",gap:7,maxHeight:190,overflowY:"auto" }}>
+                  {plan[currentWeek-1].runs.map((run,ri)=>{
+                    const sel=quickMatch?.weekIdx===currentWeek-1&&quickMatch?.runIdx===ri;
+                    const done=logs[currentWeek-1]?.[ri]?.completed;
+                    return(<div key={ri} onClick={()=>!done&&setQuickMatch({weekIdx:currentWeek-1,runIdx:ri})}
+                      style={{ background:sel?"rgba(99,102,241,.18)":"rgba(255,255,255,.02)",border:`1px solid ${sel?"rgba(99,102,241,.4)":"#1e1e30"}`,borderRadius:9,padding:"10px 12px",cursor:done?"default":"pointer",opacity:done?.4:1,display:"flex",alignItems:"center",gap:9 }}>
+                      <div style={{ width:7,height:7,borderRadius:"50%",background:PACE_GUIDE[run.pace].color,flexShrink:0 }}/>
+                      <div style={{ flex:1 }}><div style={{ fontSize:13,fontWeight:500 }}>{run.day} — {run.type}</div><div style={{ fontSize:12,color:"#555" }}>{run.miles} mi</div></div>
+                      {done?<span style={{ fontSize:11,color:"#4ade80" }}>✓</span>:sel?<span>✓</span>:null}
+                    </div>);
+                  })}
+                </div>
+                <div style={{ display:"flex",gap:10,marginTop:14 }}>
+                  <button onClick={()=>setQuickStep(1)} style={{ flex:1,padding:"12px",border:"1px solid #252538",borderRadius:11,background:"transparent",color:"#888",fontSize:14,cursor:"pointer" }}>← Back</button>
+                  <button onClick={quickNext} disabled={!quickMatch} style={{ flex:2,padding:"12px",border:"none",borderRadius:11,background:quickMatch?"linear-gradient(135deg,#6366f1,#8b5cf6)":"#1a1a2e",color:quickMatch?"#fff":"#444",fontSize:14,fontWeight:700,cursor:quickMatch?"pointer":"default" }}>Confirm →</button>
+                </div>
+              </div>
+            )}
+
+            {quickStep===3&&qRun&&(
+              <div>
+                <div style={{ textAlign:"center",marginBottom:18 }}><div style={{ fontSize:40 }}>⌚</div><div style={{ fontWeight:700,fontSize:20,marginTop:6 }}>Ready to Save!</div><div style={{ fontSize:13,color:"#555",marginTop:2 }}>Week {plan[quickMatch.weekIdx].week} · {qRun.type}</div></div>
+                <div style={{ background:"#0d0d18",border:"1px solid #252538",borderRadius:14,padding:"14px",marginBottom:16 }}>
+                  <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:10 }}>
+                    {[{icon:"📏",label:"Distance",val:`${quickForm.miles} mi`},{icon:"⏱",label:"Time",val:quickForm.totalTime},{icon:"🏃",label:"Pace",val:qPStr?`${qPStr}/mi`:"—",color:qStat?pColor(qStat):"#a5b4fc"},{icon:"🎯",label:"Status",val:qStat==="on-pace"?"On Target ✓":qStat==="fast"?"Ahead ⚡":qStat==="slow"?"Behind ⚠":"—",color:qStat?pColor(qStat):"#888"},...(quickForm.heartRate?[{icon:"❤️",label:"Heart Rate",val:`${quickForm.heartRate}bpm`}]:[]),...(quickForm.calories?[{icon:"🔥",label:"Calories",val:`${quickForm.calories}cal`}]:[])].map(item=>(
+                      <div key={item.label} style={{ background:"rgba(255,255,255,.025)",borderRadius:9,padding:"10px 12px" }}><div style={{ fontSize:11,color:"#555",marginBottom:3 }}>{item.icon} {item.label}</div><div style={{ fontFamily:"'Space Mono',monospace",fontSize:14,fontWeight:700,color:item.color||"#e8e8f0" }}>{item.val}</div></div>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display:"flex",gap:10 }}>
+                  <button onClick={()=>setQuickStep(2)} style={{ flex:1,padding:"12px",border:"1px solid #252538",borderRadius:11,background:"transparent",color:"#888",fontSize:14,cursor:"pointer" }}>← Back</button>
+                  <button onClick={saveQuick} style={{ flex:2,padding:"13px",border:"none",borderRadius:11,background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer" }}>⌚ Save Run</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── MANUAL LOG MODAL ── */}
+      {logModal&&(()=>{
+        const run=plan[logModal.wIdx].runs[logModal.rIdx];
+        const pt=tPaces[run.pace]; const ap=parseP(logForm.pace); const st=pStat(ap,pt,run.pace);
+        return(
+          <div className="modal-bg" style={{ position:"fixed",inset:0,background:"rgba(0,0,0,.8)",zIndex:500,display:"flex",alignItems:"flex-end",justifyContent:"center" }}
+            onClick={e=>e.target===e.currentTarget&&setLogModal(null)}>
+            <div style={{ background:"#12121e",border:"1px solid #252538",borderRadius:"20px 20px 0 0",padding:"24px 20px",width:"100%",maxWidth:480,boxShadow:"0 -20px 60px rgba(0,0,0,.7)",maxHeight:"92vh",overflowY:"auto" }}>
+              <div style={{ fontSize:11,letterSpacing:2,color:"#6366f1",textTransform:"uppercase",marginBottom:3 }}>Week {plan[logModal.wIdx].week}</div>
+              <div style={{ fontWeight:700,fontSize:19,marginBottom:3 }}>{run.type}</div>
+              <div style={{ fontSize:13,color:"#555",marginBottom:16 }}>Target: {run.miles} mi · {PACE_GUIDE[run.pace].label} ({fmt(pt)}/mi)</div>
+              <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12 }}>
+                <div><div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Miles Run</div><input value={logForm.miles} onChange={e=>handleMilesChg(e.target.value)} placeholder={run.miles.toString()} style={inp(!!logForm.miles)}/></div>
+                <div><div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Total Time</div><input value={logForm.totalTime} onChange={e=>handleTimeChg(e.target.value)} placeholder="45:00" style={inp(!!logForm.totalTime)}/></div>
+              </div>
+              <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Avg Pace (auto-fills)</div>
+              <input value={logForm.pace} onChange={e=>setLogForm(p=>({...p,pace:e.target.value}))} placeholder="9:30" style={{ ...inp(false),border:`1px solid ${st?pColor(st):"#252538"}`,marginBottom:4 }}/>
+              {st&&<div style={{ fontSize:13,color:pColor(st),marginBottom:10 }}>{st==="on-pace"?"✓ On pace!":st==="fast"?"⚡ Running fast!":"⚠ Keep pushing!"}</div>}
+              <div style={{ fontSize:11,color:"#777",letterSpacing:1,textTransform:"uppercase" }}>Notes</div>
+              <textarea value={logForm.notes} onChange={e=>setLogForm(p=>({...p,notes:e.target.value}))} placeholder="How did it feel?" rows={2} style={{ ...inp(false),resize:"vertical",marginBottom:14 }}/>
+              <div style={{ display:"flex",gap:10 }}>
+                <button onClick={()=>setLogModal(null)} style={{ flex:1,padding:"12px",border:"1px solid #252538",borderRadius:11,background:"transparent",color:"#888",fontSize:14,cursor:"pointer" }}>Cancel</button>
+                <button onClick={saveLog} style={{ flex:2,padding:"12px",border:"none",borderRadius:11,background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer" }}>Save Run ✓</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── HEADER ── */}
+      <div style={{ padding:"20px 16px 0",maxWidth:960,margin:"0 auto" }}>
+        <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:12,marginBottom:4 }}>
+          <div>
+            <div style={{ fontSize:10,letterSpacing:3,color:"#6366f1",textTransform:"uppercase",fontFamily:"'Space Mono',monospace",marginBottom:2 }}>{settings.totalWeeks}-Week Program</div>
+            <div style={{ fontSize:26,fontWeight:700,letterSpacing:-0.5 }}>Race<span style={{ color:"#6366f1" }}>.</span>Zero</div>
+          </div>
+          <div style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap" }}>
+            <button onClick={()=>setSettingsOpen(true)} className="btn-transition" style={{ background:"linear-gradient(135deg,#f59e0b,#fb923c)",border:"none",borderRadius:10,padding:"8px 12px",color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",gap:5,boxShadow:"0 4px 14px rgba(245,158,11,.3)" }}>
+              ⚙️ {settings.raceLabel} · {settings.raceMiles}mi · {settings.totalWeeks}w
+            </button>
+            <div style={{ display:"flex",alignItems:"center",gap:6 }}>
+              <span style={{ fontSize:11,color:"#555" }}>Goal:</span>
+              <input value={goalTime} onChange={e=>setGoalTime(e.target.value)} placeholder="4:30:00" style={{ background:"#1a1a2e",border:"1px solid #252538",borderRadius:7,padding:"7px 9px",color:"#a5b4fc",fontFamily:"'Space Mono',monospace",fontSize:13,width:82,outline:"none",textAlign:"center" }}/>
+            </div>
+          </div>
+        </div>
+
+        {/* Nav */}
+        <div style={{ display:"flex",gap:3,marginTop:16,borderBottom:"1px solid #1a1a2e" }}>
+          {["dashboard","plan","nutrition","progress"].map((v,i)=>{
+            const labels=["Dashboard","Training Plan","Nutrition","Progress"];
+            return(<button key={v} onClick={()=>setView(v==="plan"?"training plan":v)} style={{ padding:"9px 14px",border:"none",borderRadius:"7px 7px 0 0",background:(view===v||(v==="plan"&&view==="training plan"))?"#12121e":"transparent",color:(view===v||(v==="plan"&&view==="training plan"))?"#a5b4fc":"#555",fontSize:12,fontWeight:(view===v||(v==="plan"&&view==="training plan"))?700:400,cursor:"pointer",borderBottom:(view===v||(v==="plan"&&view==="training plan"))?"2px solid #6366f1":"2px solid transparent" }}>{labels[i]}</button>);
+          })}
+        </div>
+      </div>
+
+      {/* ── FLOATING ACTION BUTTONS ── */}
+      <div style={{ position:"fixed",bottom:24,right:16,display:"flex",flexDirection:"column",gap:10,zIndex:100 }}>
+        <button onClick={()=>{setFoodDate(today());setFoodOpen(true);}} className="btn-transition"
+          style={{ width:52,height:52,borderRadius:"50%",background:"linear-gradient(135deg,#16a34a,#4ade80)",border:"none",fontSize:22,cursor:"pointer",boxShadow:"0 4px 20px rgba(74,222,128,.35)",display:"flex",alignItems:"center",justifyContent:"center" }}>🍎</button>
+        <button onClick={openQuick} className="btn-transition"
+          style={{ width:52,height:52,borderRadius:"50%",background:"linear-gradient(135deg,#6366f1,#8b5cf6)",border:"none",fontSize:22,cursor:"pointer",boxShadow:"0 4px 20px rgba(99,102,241,.4)",display:"flex",alignItems:"center",justifyContent:"center" }}>⌚</button>
+      </div>
+
+      <div style={{ maxWidth:960,margin:"0 auto",padding:"18px 16px 100px" }}>
+
+        {/* ── DASHBOARD ── */}
+        {view==="dashboard"&&(
+          <div>
+            <div style={{ display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:16 }}>
+              <div onClick={()=>setSettingsOpen(true)} className="hov" style={{ background:"linear-gradient(135deg,rgba(245,158,11,.12),rgba(251,146,60,.07))",border:"1px solid rgba(245,158,11,.25)",borderRadius:14,padding:"14px",cursor:"pointer" }}>
+                <div style={{ fontSize:24,marginBottom:5 }}>⚙️</div><div style={{ fontWeight:700,fontSize:13 }}>Change Plan</div><div style={{ fontSize:11,color:"#666",marginTop:2 }}>{settings.raceLabel}</div>
+              </div>
+              <div onClick={openQuick} className="hov" style={{ background:"linear-gradient(135deg,rgba(99,102,241,.12),rgba(139,92,246,.07))",border:"1px solid rgba(99,102,241,.25)",borderRadius:14,padding:"14px",cursor:"pointer" }}>
+                <div style={{ fontSize:24,marginBottom:5 }}>⌚</div><div style={{ fontWeight:700,fontSize:13 }}>Watch Log</div><div style={{ fontSize:11,color:"#666",marginTop:2 }}>Apple Watch</div>
+              </div>
+              <div onClick={()=>{setFoodDate(today());setFoodOpen(true);}} className="hov" style={{ background:"linear-gradient(135deg,rgba(22,163,74,.1),rgba(74,222,128,.05))",border:"1px solid rgba(74,222,128,.22)",borderRadius:14,padding:"14px",cursor:"pointer" }}>
+                <div style={{ fontSize:24,marginBottom:5 }}>🍎</div><div style={{ fontWeight:700,fontSize:13 }}>Food Log</div><div style={{ fontSize:11,color:"#666",marginTop:2 }}>Track nutrition</div>
+              </div>
+            </div>
+
+            <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14 }}>
+              {[{l:"Week",v:`${currentWeek}/${TOTAL_WKS}`,c:"#6366f1"},{l:"Runs Done",v:`${completedRuns}/${totalRuns}`,c:"#4ade80"},{l:"Miles Logged",v:`${totalMiLogged.toFixed(1)}mi`,c:"#60a5fa"},{l:"Food Days",v:Object.keys(foodLogs).filter(d=>foodLogs[d]?.length>0).length,c:"#f59e0b"}].map(s=>(
+                <div key={s.l} style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:13,padding:"14px 16px" }}>
+                  <div style={{ fontSize:11,color:"#555",letterSpacing:1.5,textTransform:"uppercase",marginBottom:6 }}>{s.l}</div>
+                  <div style={{ fontFamily:"'Space Mono',monospace",fontSize:22,fontWeight:700,color:s.c }}>{s.v}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:13,padding:"14px 16px",marginBottom:14 }}>
+              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:10 }}>
+                <span style={{ fontWeight:600 }}>Progress</span>
+                <span style={{ fontFamily:"'Space Mono',monospace",fontSize:13,color:"#6366f1" }}>{Math.round(completedRuns/totalRuns*100)}%</span>
+              </div>
+              <div style={{ height:6,background:"#1a1a2e",borderRadius:99,overflow:"hidden" }}><div style={{ height:"100%",width:`${completedRuns/totalRuns*100}%`,background:"linear-gradient(90deg,#6366f1,#8b5cf6,#f472b6)",borderRadius:99,transition:"width .6s ease" }}/></div>
+            </div>
+
+            <div style={{ background:"#12121e",border:"1px solid #252538",borderRadius:13,padding:"14px 16px" }}>
+              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12 }}>
+                <div><div style={{ fontWeight:700,fontSize:16 }}>Week {currentWeek}</div><div style={{ fontSize:12,color:"#555",marginTop:1 }}>{plan[currentWeek-1]?.phase}</div></div>
+                <button onClick={()=>{setSelWeek(currentWeek);setView("training plan");}} style={{ background:"rgba(99,102,241,.15)",border:"1px solid rgba(99,102,241,.3)",borderRadius:7,color:"#a5b4fc",padding:"6px 11px",fontSize:12,cursor:"pointer" }}>View →</button>
+              </div>
+              <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
+                {plan[currentWeek-1]?.runs.map((run,ri)=>{
+                  const logged=logs[currentWeek-1]?.[ri];
+                  return(<div key={ri} className="hov" onClick={()=>openLog(currentWeek-1,ri)} style={{ display:"flex",alignItems:"center",gap:10,background:logged?.completed?"rgba(74,222,128,.04)":"rgba(255,255,255,.02)",border:`1px solid ${logged?.completed?"rgba(74,222,128,.18)":"#1a1a2e"}`,borderRadius:10,padding:"10px 12px",cursor:"pointer" }}>
+                    <div style={{ width:7,height:7,borderRadius:"50%",background:PACE_GUIDE[run.pace].color,flexShrink:0 }}/>
+                    <div style={{ flex:1 }}><div style={{ fontWeight:500,fontSize:13 }}>{run.day} – {run.type}</div><div style={{ fontSize:11,color:"#555",marginTop:1 }}>{run.miles} mi · {PACE_GUIDE[run.pace].label}</div></div>
+                    {logged?.completed?<div style={{ fontSize:12,color:"#4ade80",fontFamily:"'Space Mono',monospace",display:"flex",alignItems:"center",gap:4 }}>{logged.fromWatch&&"⌚"}{logged.pace?`${logged.pace}/mi`:"✓"}</div>:<div style={{ fontSize:11,color:"#555",background:"#1a1a2e",padding:"3px 8px",borderRadius:5 }}>Log</div>}
+                  </div>);
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── TRAINING PLAN ── */}
+        {view==="training plan"&&(
+          <div>
+            {/* Week picker */}
+            <div style={{ display:"flex",gap:6,overflowX:"auto",paddingBottom:10,marginBottom:16 }}>
+              {plan.map(w=>{const wl=logs[w.week-1]||{};const done=w.runs.filter((_,ri)=>wl[ri]?.completed).length;return(<button key={w.week} onClick={()=>setSelWeek(w.week)} style={{ background:selWeek===w.week?"rgba(99,102,241,.2)":"#12121e",border:`1px solid ${selWeek===w.week?"rgba(99,102,241,.4)":"#1a1a2e"}`,borderRadius:9,padding:"6px 12px",cursor:"pointer",color:selWeek===w.week?"#a5b4fc":"#555",fontSize:12,fontWeight:selWeek===w.week?700:400,whiteSpace:"nowrap",flexShrink:0,position:"relative" }}>
+                Wk {w.week}{done>0&&<span style={{ position:"absolute",top:-4,right:-4,width:14,height:14,borderRadius:"50%",background:"#4ade80",fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",color:"#000",fontWeight:700 }}>{done}</span>}
+              </button>);})}
+            </div>
+
+            <div style={{ marginBottom:14 }}>
+              <div style={{ fontSize:11,color:"#6366f1",letterSpacing:2,textTransform:"uppercase",fontFamily:"'Space Mono',monospace" }}>{weekData.phase}</div>
+              <div style={{ fontSize:22,fontWeight:700,marginTop:3 }}>
+                Week {weekData.week}
+                {weekData.isRecovery&&<span style={{ fontSize:12,color:"#60a5fa",background:"rgba(96,165,250,.1)",padding:"2px 9px",borderRadius:6,marginLeft:9,fontWeight:400 }}>Recovery</span>}
+                {weekData.week===TOTAL_WKS&&<span style={{ fontSize:12,color:"#facc15",background:"rgba(250,204,21,.1)",padding:"2px 9px",borderRadius:6,marginLeft:9,fontWeight:400 }}>🏁 Race!</span>}
+              </div>
+              <div style={{ fontSize:13,color:"#555",marginTop:4 }}>{weekData.runs.reduce((s,r)=>s+r.miles,0).toFixed(1)} mi · {weekData.runs.length} runs</div>
+            </div>
+
+            <div style={{ display:"flex",flexDirection:"column",gap:10 }}>
+              {weekData.runs.map((run,ri)=>{
+                const logged=weekLogs[ri]; const pt=tPaces[run.pace]; const ap=logged?parseP(logged.pace):null; const st=pStat(ap,pt,run.pace);
+                return(<div key={ri} style={{ background:logged?.completed?"rgba(74,222,128,.03)":"#12121e",border:`1px solid ${logged?.completed?"rgba(74,222,128,.14)":"#1a1a2e"}`,borderRadius:12,padding:"14px 15px" }}>
+                  <div style={{ display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:10 }}>
+                    <div style={{ flex:1 }}>
+                      <div style={{ display:"flex",alignItems:"center",gap:8,marginBottom:5 }}>
+                        <div style={{ width:9,height:9,borderRadius:"50%",background:PACE_GUIDE[run.pace].color,flexShrink:0 }}/>
+                        <span style={{ fontWeight:700,fontSize:14 }}>{run.day} — {run.type}</span>
+                      </div>
+                      <div style={{ display:"flex",gap:14,fontSize:12,color:"#666" }}><span>📏 {run.miles} mi</span><span>⏱ {fmt(pt)}/mi</span></div>
+                      {logged?.completed&&<div style={{ marginTop:8,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center" }}>
+                        {logged.fromWatch&&<span style={{ fontSize:11,background:"rgba(99,102,241,.15)",color:"#a5b4fc",padding:"2px 7px",borderRadius:4 }}>⌚</span>}
+                        <span style={{ fontSize:12,color:"#4ade80" }}>✓ {logged.miles}mi · {logged.date}</span>
+                        {logged.pace&&<span style={{ fontSize:12,fontFamily:"'Space Mono',monospace",color:st?pColor(st):"#a5b4fc" }}>{logged.pace}/mi</span>}
+                        {logged.heartRate&&<span style={{ fontSize:12,color:"#f87171" }}>❤️{logged.heartRate}</span>}
+                      </div>}
+                    </div>
+                    <button onClick={()=>openLog(weekData.week-1,ri)} style={{ background:logged?.completed?"rgba(74,222,128,.1)":"linear-gradient(135deg,#6366f1,#8b5cf6)",border:logged?.completed?"1px solid rgba(74,222,128,.3)":"none",color:logged?.completed?"#4ade80":"#fff",padding:"7px 12px",borderRadius:9,fontSize:12,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0 }}>
+                      {logged?.completed?"Edit":"Log"}
+                    </button>
+                  </div>
+                </div>);
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ── NUTRITION ── */}
+        {view==="nutrition"&&(
+          <div>
+            <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:18,flexWrap:"wrap",gap:10 }}>
+              <div><div style={{ fontWeight:700,fontSize:20 }}>Nutrition</div><div style={{ fontSize:13,color:"#555",marginTop:2 }}>Find your fuel formula</div></div>
+              <button onClick={()=>{setFoodDate(today());setFoodOpen(true);}} style={{ background:"linear-gradient(135deg,#16a34a,#4ade80)",border:"none",borderRadius:10,padding:"9px 16px",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer" }}>🍎 Log Food</button>
+            </div>
+            <div style={{ display:"flex",gap:8,marginBottom:18 }}>
+              {[{k:"overview",l:"Category Impact"},{k:"food-detail",l:"Top Foods"}].map(t=>(
+                <button key={t.k} onClick={()=>setCorrView(t.k)} style={{ padding:"7px 14px",border:`1px solid ${corrView===t.k?"rgba(99,102,241,.4)":"#252538"}`,borderRadius:9,background:corrView===t.k?"rgba(99,102,241,.13)":"transparent",color:corrView===t.k?"#a5b4fc":"#555",fontSize:12,fontWeight:corrView===t.k?700:400,cursor:"pointer" }}>{t.l}</button>
+              ))}
+            </div>
+
+            {corrData.pts.length===0&&(
+              <div style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:14,padding:"36px 20px",textAlign:"center" }}>
+                <div style={{ fontSize:36,marginBottom:10 }}>📊</div>
+                <div style={{ fontWeight:600,fontSize:17,marginBottom:7 }}>Not enough data yet</div>
+                <div style={{ fontSize:13,color:"#555",lineHeight:1.7 }}>Log runs with paces AND food entries to see correlations.</div>
+                <div style={{ display:"flex",gap:10,justifyContent:"center",marginTop:16 }}>
+                  <button onClick={()=>setView("training plan")} style={{ padding:"9px 16px",border:"1px solid rgba(99,102,241,.3)",borderRadius:9,background:"rgba(99,102,241,.1)",color:"#a5b4fc",fontSize:13,cursor:"pointer" }}>Log a Run</button>
+                  <button onClick={()=>{setFoodDate(today());setFoodOpen(true);}} style={{ padding:"9px 16px",border:"none",borderRadius:9,background:"linear-gradient(135deg,#16a34a,#4ade80)",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer" }}>Log Food</button>
+                </div>
+              </div>
+            )}
+
+            {corrData.pts.length>0&&corrView==="overview"&&(
+              <div>
+                <div style={{ fontSize:12,color:"#555",background:"rgba(99,102,241,.07)",border:"1px solid rgba(99,102,241,.15)",borderRadius:10,padding:"10px 13px",marginBottom:16,lineHeight:1.6 }}>
+                  💡 <strong style={{ color:"#a5b4fc" }}>How to read:</strong> <strong style={{ color:"#4ade80" }}>Green = faster</strong> than target, <strong style={{ color:"#f87171" }}>red = slower</strong>. Based on food logged day-of and day before each run.
+                </div>
+                <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
+                  {Object.entries(corrData.catCorr).sort((a,b)=>b[1].avgWith-a[1].avgWith).map(([cat,data])=>{
+                    const bw=Math.min(Math.abs(data.avgWith)/60*100,100); const ip=data.avgWith>=0;
+                    return(<div key={cat} style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:12,padding:"13px 15px" }}>
+                      <div style={{ display:"flex",alignItems:"center",gap:11 }}>
+                        <div style={{ width:9,height:9,borderRadius:"50%",background:FOOD_COLORS[cat],flexShrink:0 }}/>
+                        <div style={{ flex:1 }}>
+                          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:7 }}>
+                            <span style={{ fontWeight:600,fontSize:13 }}>{cat}</span>
+                            <div style={{ display:"flex",gap:10,alignItems:"center" }}><span style={{ fontSize:11,color:"#555" }}>{data.count} run{data.count!==1?"s":""}</span><span style={{ fontFamily:"'Space Mono',monospace",fontSize:13,fontWeight:700,color:ip?"#4ade80":"#f87171" }}>{ip?"+":""}{data.avgWith}s</span></div>
+                          </div>
+                          <div style={{ height:6,background:"#1a1a2e",borderRadius:99,overflow:"hidden",position:"relative" }}>
+                            <div style={{ position:"absolute",left:"50%",top:0,bottom:0,width:1,background:"#333" }}/>
+                            <div style={{ height:"100%",width:`${bw/2}%`,background:ip?"#4ade80":"#f87171",borderRadius:99,marginLeft:ip?"50%":`calc(50% - ${bw/2}%)`,transition:"width .6s ease" }}/>
+                          </div>
+                        </div>
+                      </div>
+                    </div>);
+                  })}
+                </div>
+                <div style={{ marginTop:22,fontWeight:700,fontSize:15,marginBottom:10 }}>Recent Food Days</div>
+                <div style={{ display:"flex",flexDirection:"column",gap:7 }}>
+                  {Object.entries(foodLogs).filter(([,e])=>e?.length>0).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,5).map(([date,entries])=>{
+                    const totCal=entries.reduce((s,e)=>s+e.calories,0); const cats=[...new Set(entries.map(e=>e.category))];
+                    return(<div key={date} onClick={()=>{setFoodDate(date);setFoodOpen(true);}} className="hov" style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:10,padding:"11px 14px",display:"flex",alignItems:"center",gap:11,cursor:"pointer" }}>
+                      <div style={{ flex:1 }}><div style={{ fontWeight:500,fontSize:13 }}>{new Date(date+"T12:00:00").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})}</div><div style={{ display:"flex",gap:5,marginTop:4,flexWrap:"wrap" }}>{cats.map(c=><span key={c} style={{ fontSize:10,background:`${FOOD_COLORS[c]}22`,color:FOOD_COLORS[c],padding:"1px 6px",borderRadius:4 }}>{c}</span>)}</div></div>
+                      <div style={{ textAlign:"right",flexShrink:0 }}><div style={{ fontFamily:"'Space Mono',monospace",fontSize:13,color:"#f59e0b",fontWeight:700 }}>{totCal} kcal</div><div style={{ fontSize:11,color:"#555" }}>{entries.length} items</div></div>
+                    </div>);
+                  })}
+                </div>
+              </div>
+            )}
+
+            {corrData.pts.length>0&&corrView==="food-detail"&&(
+              <div>
+                <div style={{ fontSize:12,color:"#555",background:"rgba(74,222,128,.06)",border:"1px solid rgba(74,222,128,.15)",borderRadius:10,padding:"10px 13px",marginBottom:16,lineHeight:1.6 }}>
+                  💡 <strong style={{ color:"#4ade80" }}>Top foods by pace impact.</strong> Avg seconds faster (+) or slower (−) vs target on run days.
+                </div>
+                {corrData.foodCorr.length===0&&<div style={{ color:"#555",fontSize:13 }}>No food-run data yet.</div>}
+                <div style={{ display:"flex",flexDirection:"column",gap:7 }}>
+                  {corrData.foodCorr.slice(0,15).map((item,i)=>{
+                    const ip=item.avg>=0; const pct=Math.min(Math.abs(item.avg)/60*100,100);
+                    return(<div key={item.name} style={{ background:"#12121e",border:`1px solid ${ip?"rgba(74,222,128,.14)":"rgba(248,113,113,.1)"}`,borderRadius:11,padding:"12px 14px",display:"flex",alignItems:"center",gap:10 }}>
+                      <div style={{ fontFamily:"'Space Mono',monospace",fontSize:11,color:"#444",width:16,textAlign:"right",flexShrink:0 }}>#{i+1}</div>
+                      <div style={{ flex:1 }}>
+                        <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:5 }}><span style={{ fontWeight:600,fontSize:13 }}>{item.name}</span><div style={{ display:"flex",gap:8,alignItems:"center" }}><span style={{ fontSize:11,color:"#555" }}>{item.count}x</span><span style={{ fontFamily:"'Space Mono',monospace",fontSize:13,fontWeight:700,color:ip?"#4ade80":"#f87171" }}>{ip?"+":""}{item.avg}s</span></div></div>
+                        <div style={{ height:4,background:"#1a1a2e",borderRadius:99,overflow:"hidden" }}><div style={{ height:"100%",width:`${pct}%`,background:ip?"linear-gradient(90deg,#16a34a,#4ade80)":"linear-gradient(90deg,#991b1b,#f87171)",borderRadius:99 }}/></div>
+                      </div>
+                    </div>);
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── PROGRESS ── */}
+        {view==="progress"&&(
+          <div>
+            <div style={{ fontWeight:700,fontSize:20,marginBottom:16 }}>Your Progress</div>
+            {[...new Set(plan.map(w=>w.phase))].map(phase=>{
+              const phaseWs=plan.filter(w=>w.phase===phase);
+              const totalR=phaseWs.flatMap(w=>w.runs).length;
+              const doneR=phaseWs.flatMap(w=>w.runs.filter((_,ri)=>logs[w.week-1]?.[ri]?.completed)).length;
+              const pct=totalR?Math.round(doneR/totalR*100):0;
+              const wNums=phaseWs.map(w=>w.week);
+              const color=PHASE_COLORS[phase]||"#a5b4fc";
+              return(<div key={phase} style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:12,padding:"14px 16px",marginBottom:10 }}>
+                <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8 }}><div><span style={{ fontWeight:600 }}>{phase}</span><span style={{ fontSize:12,color:"#555",marginLeft:9 }}>Wks {wNums[0]}–{wNums[wNums.length-1]}</span></div><span style={{ fontFamily:"'Space Mono',monospace",fontSize:13,color }}>{pct}%</span></div>
+                <div style={{ height:5,background:"#1a1a2e",borderRadius:99 }}><div style={{ height:"100%",width:`${pct}%`,background:color,borderRadius:99,transition:"width .5s" }}/></div>
+                <div style={{ fontSize:12,color:"#444",marginTop:4 }}>{doneR}/{totalR} runs done</div>
+              </div>);
+            })}
+            <div style={{ marginTop:20,fontWeight:700,fontSize:16,marginBottom:12 }}>Recent Runs</div>
+            {(()=>{
+              const recent=[];
+              for(let w=TOTAL_WKS-1;w>=0&&recent.length<8;w--){const wl=logs[w]||{};for(let r=plan[w].runs.length-1;r>=0;r--){if(wl[r]?.completed)recent.push({week:w+1,run:plan[w].runs[r],log:wl[r]});}}
+              if(!recent.length)return<div style={{ color:"#555",fontSize:13 }}>No runs yet — tap any run to get started!</div>;
+              return recent.map((item,i)=>(<div key={i} style={{ background:"#12121e",border:"1px solid #1a1a2e",borderRadius:10,padding:"11px 14px",marginBottom:7,display:"flex",gap:11,alignItems:"center" }}>
+                <div style={{ width:7,height:7,borderRadius:"50%",background:PACE_GUIDE[item.run.pace].color,flexShrink:0 }}/>
+                <div style={{ flex:1 }}><span style={{ fontWeight:500,fontSize:13 }}>Wk {item.week} · {item.run.type}</span><span style={{ fontSize:11,color:"#555",marginLeft:7 }}>{item.log.date}</span>{item.log.fromWatch&&<span style={{ marginLeft:5 }}>⌚</span>}</div>
+                <span style={{ fontFamily:"'Space Mono',monospace",fontSize:12 }}>{item.log.miles}mi</span>
+                {item.log.pace&&<span style={{ fontFamily:"'Space Mono',monospace",fontSize:12,color:"#a5b4fc" }}>{item.log.pace}/mi</span>}
+              </div>));
+            })()}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('app'));
+root.render(<App/>);
+</script>
+
+</body>
+</html>
